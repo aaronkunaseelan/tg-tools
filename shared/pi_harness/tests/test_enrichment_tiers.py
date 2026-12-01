@@ -141,7 +141,7 @@ def test_roles_file_cannot_set_an_effort_a_tier_owns(tmp_path, monkeypatch, enri
         enrichment_tier("episodes")
     with pytest.raises(EnrichmentConfigError, match="thinking"):
         resolve_role(role, tier="deepseek")
-    assert resolve_role(role, tier="haiku")["thinking"] == "high"   # the file still moves the other tiers
+    assert resolve_role(role, tier="sonnet")["thinking"] == "high"   # the file still moves the other tiers
 
 
 def test_roles_file_still_sets_effort_and_prompt(tmp_path, monkeypatch):
@@ -158,8 +158,14 @@ def test_roles_file_still_sets_effort_and_prompt(tmp_path, monkeypatch):
 
 
 def test_defaults_keep_todays_effort():
-    assert (resolve_role("transcript_topics", tier="haiku")["thinking"], resolve_role("transcript_mentions", tier="haiku")["thinking"]) == ("max", "high")
-    assert (resolve_role("meeting_summary", tier="haiku")["thinking"], resolve_role("episode_title", tier="haiku")["thinking"]) == ("max", "high")
+    assert (resolve_role("transcript_topics", tier="sonnet")["thinking"], resolve_role("transcript_mentions", tier="sonnet")["thinking"]) == ("max", "high")
+    assert (resolve_role("meeting_summary", tier="sonnet")["thinking"], resolve_role("episode_title", tier="sonnet")["thinking"]) == ("max", "high")
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_the_haiku_tier_runs_every_enrichment_role_at_high(enrichment_tiers, role):
+    # 30 Nov: Haiku at max timed out a 70 min transcript's topics call three times at 1800 s; at high it took 48 s.
+    assert resolve_role(role, tier="haiku")["thinking"] == "high"
 
 
 @pytest.mark.parametrize("role", ROLES)

@@ -54,9 +54,10 @@ _ENRICHMENT_DEFAULTS = {
 ENRICHMENT_ROLES = tuple(_ENRICHMENT_DEFAULTS)
 # Effort of the enrichment roles, one entry per tier that needs its own: every role runs at that
 # effort, and a roles file may not set one for that tier. DeepSeek's flash model is small and
-# cheap, so its tier buys deliberation instead (X-104). Tiers not listed here keep the role
-# defaults above, and a roles file may still move them (tts notes run at high, rss episodes at max).
-_TIER_EFFORT = {"deepseek": "xhigh"}
+# cheap, so its tier buys deliberation instead (X-104). Haiku at max never answered a 1 h transcript's
+# topics call inside its 1800 s (30 Nov: three timeouts; the same call at high took 48 s), so its tier
+# runs at high. Tiers not listed here keep the role defaults above, and a roles file may still move them.
+_TIER_EFFORT = {"deepseek": "xhigh", "haiku": "high"}
 _MODEL_KEYS = ("tier", "provider", "model")
 # Providers no enrichment tier may resolve to: the Codex login is gone (X-60).
 REFUSED_ENRICHMENT_PROVIDERS = ("openai-codex",)
