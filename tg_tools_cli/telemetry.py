@@ -17,6 +17,30 @@ from .contract_validate import problems
 ROOT = Path(__file__).resolve().parents[1]
 SUMMARY_CONTRACT = json.loads((Path(__file__).parent / "contracts/runtime.health-summary-2.json").read_text())
 WORD = re.compile(r"[A-Za-z0-9_.:-]{1,80}\Z")
+# collect()'s own rejections: fixed messages, safe to publish verbatim.
+FIXED_CAUSES = frozenset({
+    "invalid summary", "incomplete summary", "invalid workload", "invalid status",
+    "invalid failure", "invalid metric", "health failed", "missing heartbeats",
+    "invalid heartbeat",
+})
+
+
+def summary_cause(exc):
+    """Name why a controller read failed as one short token, never exception text.
+
+    Client messages and payloads can carry credentials, so only a status code,
+    a coarse failure class, collect()'s own fixed message or the exception type
+    name is ever published.
+    """
+    kind = type(exc)
+    if any(base.__name__ == "RuntimeClientError" for base in kind.__mro__):
+        status = getattr(exc, "status_code", None)
+        return f"http {status}" if type(status) is int else "unreachable"
+    if isinstance(exc, (TimeoutError, OSError)):  # URLError is an OSError
+        return "unreachable"
+    if isinstance(exc, ValueError) and str(exc) in FIXED_CAUSES:
+        return str(exc)
+    return kind.__name__
 
 
 def _config(product):
@@ -117,9 +141,9 @@ def collect(client, workers, bounds, workloads, owners, handoffs=handoff_health,
         if health["ok"] is not True:
             raise ValueError("health failed")
         check("controller", True, "health ok")
-    except Exception:
+    except Exception as exc:
         health = None
-        check("controller", False, "unknown: controller health unavailable or invalid")
+        check("controller", False, f"unknown: controller health unavailable or invalid ({summary_cause(exc)})")
     try:
         heartbeats = health["runtime"]["workerHeartbeats"]
         if not isinstance(heartbeats, list):
@@ -134,8 +158,9 @@ def collect(client, workers, bounds, workloads, owners, handoffs=handoff_health,
               "unknown: worker config or heartbeat missing: " + ",".join(missing) if missing else
               "stale heartbeat: " + ",".join(stale) if stale else
               f"{len(workers)} workers, heartbeats fresh")
-    except Exception:
-        check("workers", False, "unknown: controller worker heartbeats unavailable or invalid")
+    except Exception as exc:
+        check("workers", False,
+              f"unknown: controller worker heartbeats unavailable or invalid ({summary_cause(exc)})")
     try:
         summary = client.health_summary(workloads=workloads, owners=owners)
         if problems(SUMMARY_CONTRACT, summary) or abs(now - summary["at"]) > 300:  # the summary is read after `now`
@@ -176,12 +201,13 @@ def collect(client, workers, bounds, workloads, owners, handoffs=handoff_health,
               "unknown: failure window capped" if not summary["failuresComplete"] else
               "; ".join(f"{r['workloadType']} {r['errorClass']} ({r['kind']})" for r in failures) if failures else
               f"no dead jobs or deliveries in {summary['windowSec'] // 3600}h")
-    except Exception:
+    except Exception as exc:
         # Remove any partial metrics/checks from an invalid payload.
         checks[:] = [c for c in checks if c["name"] not in ("stuck_jobs", "recent_failures")]
         metrics.clear()
-        check("stuck_jobs", False, "unknown: controller summary unavailable or invalid")
-        check("recent_failures", False, "unknown: controller summary unavailable or invalid")
+        reason = f"unknown: controller summary unavailable or invalid ({summary_cause(exc)})"
+        check("stuck_jobs", False, reason)
+        check("recent_failures", False, reason)
     try:
         stuck, age = handoffs()
         if age is not None:

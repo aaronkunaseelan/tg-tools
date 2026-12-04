@@ -207,6 +207,8 @@ async def _process_claim_inner(
                     "notesJobId": notes_job_id,
                     "condensedJobId": condensed_job_id,
                     "artifactIds": artifacts,
+                    # Model steps that fell back, as tts reports them: e.g. "titleFallback: model_transient".
+                    "hangups": list(result.hangups),
                 },
             },
         )

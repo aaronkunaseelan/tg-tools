@@ -33,11 +33,14 @@ _READER_DEFAULTS = {
 }
 READER_ROLES = tuple(_READER_DEFAULTS)
 
-# The title role writes one episode name from the source's first page; kept byte-stable so an
-# episode's title does not change because the prompt did.
+# The title role writes one episode name: for tts from the source's first page, for rss-audio from a post's
+# own text and the recording's opening. Both shapes are named here, so one role serves both; the reply is
+# JSON and the same parser reads it (pi_harness.titles).
 _TITLE_ROLE_PROMPT = (
-    "You name podcast episodes. The episode is a faithful read-aloud of the "
-    "source text below. Reply with JSON only: {\"title\": \"<title>\"}. The "
+    "You name podcast episodes. The episode is either a faithful read-aloud of the "
+    "source text below, or a recording given as its post text or description plus "
+    "the opening of its transcript. Name the guest or speaker and the subject. "
+    "Reply with JSON only: {\"title\": \"<title>\"}. The "
     "title must be a specific, human-readable episode name under 90 "
     "characters — no site names, no quotes, no 'Episode'/'Podcast' filler."
 )

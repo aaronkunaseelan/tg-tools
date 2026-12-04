@@ -138,8 +138,9 @@ def test_audio_upload_publishes_episode_and_replies(stack, monkeypatch):
     assert hashlib.sha256(script).hexdigest() in json.dumps(manifest)
     gates = manifest["gates"]["notes"]
     assert gates["ok"] and gates["stats"]["sections"] >= 1 and "quotesOutOfRange" in gates["stats"]
-    assert [c["step"] for c in model_calls(stack.root / "models.jsonl")] == ["topics", "mentions"]
-    assert len(model_calls(stack.root / "models.jsonl")) == 2   # the budget: two calls, no repair
+    # the title, then the notes' two calls: the upload's title is the model's (rss_title), the notes have theirs
+    assert [c["step"] for c in model_calls(stack.root / "models.jsonl")] == ["rss_title", "topics", "mentions"]
+    assert len(model_calls(stack.root / "models.jsonl")) == 3   # the budget: three calls, no repair
     page = _exact_get(stack, episode["page_url"]).decode()   # the notes job's page, linked from the row
     assert episode["page_url"].endswith(".page.html") and "sixteen million particles per litre" in page
     assert page.index('<h2 id="script">') > page.index("<h1>")
@@ -156,7 +157,7 @@ def test_an_episode_named_for_its_speaker_writes_the_full_name_once(stack, monke
     notes = _exact_get(stack, episode["md_url"]).decode()
     # the title is exactly a person's name, so the notes job's input carries that speaker, and the
     # renderer writes the full name at its first appearance — the main point above the sections
-    assert notes.startswith("# Jane Doe")            # the row carries the channel prefix; the notes do not
+    assert notes.startswith("# Jane Doe")            # the file name names the episode; notes carry the title alone
     body = notes.split("## Main points", 1)[1]
     assert body.count("Jane Doe") == 1              # once, where the surname first appears
     assert body.count("Doe says") >= 2             # the ledes keep the surname
@@ -164,7 +165,8 @@ def test_an_episode_named_for_its_speaker_writes_the_full_name_once(stack, monke
     assert "### 0:00 · The finding\n\nDoe says the study measured" in notes
     gates = json.loads(_exact_get(stack, episode["manifest_url"]))["gates"]["notes"]
     assert gates["stats"]["topicsWithoutName"] == 0
-    assert [c["step"] for c in model_calls(stack.root / "models.jsonl")] == ["topics", "mentions"]
+    # the upload's title (the file name, as the fake title model answers it), then the notes' two calls
+    assert [c["step"] for c in model_calls(stack.root / "models.jsonl")] == ["rss_title", "topics", "mentions"]
 
 
 def test_a_rebuild_replaces_the_documents_with_v2(stack, monkeypatch):

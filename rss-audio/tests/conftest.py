@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-TIERS = {"episodes": "haiku", "speech": "haiku", "surveillance": "sonnet"}
+TIERS = {"episodes": "haiku", "speech": "haiku", "surveillance": "sonnet", "titles": "haiku"}
 
 
 @pytest.fixture(autouse=True)
@@ -14,6 +14,26 @@ def enrichment_tiers(tmp_path_factory, monkeypatch):
     path.write_text(json.dumps(TIERS))
     monkeypatch.setenv("TG_TOOLS_ENRICHMENT_FILE", str(path))
     return path
+
+
+@pytest.fixture(autouse=True)
+def no_real_title_model(request, monkeypatch):
+    """No test reaches a real title model: a weak source (an X post, an uploaded file) names its episode with
+    one contained turn, and here that turn fails, so the publish path takes its deterministic title as a dead
+    model would. A test that wants a reply monkeypatches ``pipeline._title_runner`` itself, which wins.
+    The chain lane is exempt: its harness answers the title turn with its own fake model."""
+    if request.node.get_closest_marker("chain"):
+        return
+    import pipeline
+    from pi_harness import StepResult
+
+    class Refused:
+        """A title runner whose one turn fails."""
+
+        def run(self, prompt, *, allow_tools, timeout_s, session_name=None, **kwargs):
+            return StepResult("", 0.01, False, "no title model in tests")
+
+    monkeypatch.setattr(pipeline, "_title_runner", lambda work_dir, tier: Refused())
 
 
 @pytest.fixture(autouse=True)

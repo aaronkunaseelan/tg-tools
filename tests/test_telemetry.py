@@ -6,11 +6,12 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'shared'))
-from tg_tools_cli.telemetry import collect, write_atomic, configuration, SUMMARY_CONTRACT
+from tg_tools_cli.telemetry import collect, write_atomic, configuration, summary_cause, SUMMARY_CONTRACT
 from tg_tools_cli.contract_validate import problems
 
 NOW = 1800000000
@@ -294,3 +295,93 @@ def test_existing_gateway_client_reads_health_and_summary_without_private_list_a
 def test_invalid_heartbeat_is_unknown():
     invalid = {'ok': True, 'runtime': {'workerHeartbeats': [{'workerId': 'tts-worker', 'heartbeatFresh': 'yes'}]}}
     assert check(run(client(health=invalid)), 'workers')['reason'].startswith('unknown:')
+
+
+def runtime_client_error(message, **kwargs):
+    sys.path.insert(0, str(ROOT / 'tg-gateway'))
+    from tg_gateway.runtime_client import RuntimeClientError
+    return RuntimeClientError(message, **kwargs)
+
+
+def raising(error):
+    def call(**kwargs):
+        raise error
+    return call
+
+
+def test_cause_http_status_is_named():
+    # An HTTP failure keeps its status code: 401, 5xx and a timeout are now distinct.
+    error = runtime_client_error('controller rejected the request', status_code=401)
+    value = run(SimpleNamespace(health=raising(error), health_summary=raising(error)))
+    assert value['state'] == 'red'
+    assert check(value, 'controller')['reason'] == 'unknown: controller health unavailable or invalid (http 401)'
+    assert check(value, 'stuck_jobs')['reason'] == 'unknown: controller summary unavailable or invalid (http 401)'
+    assert check(value, 'recent_failures')['reason'] == 'unknown: controller summary unavailable or invalid (http 401)'
+    # A read that failed is no health at all, so the heartbeat reader names its own TypeError.
+    assert check(value, 'workers')['reason'] == (
+        'unknown: controller worker heartbeats unavailable or invalid (TypeError)')
+    assert all(len(c['reason']) <= 160 for c in value['checks'])
+    assert 'rejected' not in json.dumps(value)
+
+
+@pytest.mark.parametrize('error', [
+    lambda: runtime_client_error('runtime request failed: connection refused'),
+    lambda: runtime_client_error('runtime request failed: [Errno -2] Name or service not known'),
+    lambda: TimeoutError('timed out'),
+    lambda: URLError('tunnel connection failed'),
+    lambda: ConnectionResetError('connection reset by peer')])
+def test_cause_unreachable(error):
+    # No status code, a timeout or a transport error is the one coarse class.
+    exc = error()
+    assert summary_cause(exc) == 'unreachable'
+    value = run(SimpleNamespace(health=raising(exc), health_summary=raising(exc)))
+    assert check(value, 'controller')['reason'] == 'unknown: controller health unavailable or invalid (unreachable)'
+    assert check(value, 'stuck_jobs')['reason'] == 'unknown: controller summary unavailable or invalid (unreachable)'
+    assert check(value, 'recent_failures')['reason'] == 'unknown: controller summary unavailable or invalid (unreachable)'
+
+
+@pytest.mark.parametrize('data,message', [
+    ({**summary(), 'schema': 'runtime.health-summary/1'}, 'invalid summary'),
+    ({**summary(), 'windowSec': 3600}, 'incomplete summary'),
+    ({**summary(), 'failures': [{'kind': 'job', 'workloadType': 'tts_synthesize',
+                                 'errorClass': 'bad class', 'count': 1}]}, 'invalid failure')])
+def test_cause_is_the_fixed_rejection_message(data, message):
+    # collect()'s own rejections are fixed text, so they are published verbatim.
+    c = client()
+    c.health_summary = lambda **kwargs: data
+    value = run(c)
+    assert check(value, 'stuck_jobs')['reason'] == f'unknown: controller summary unavailable or invalid ({message})'
+    assert check(value, 'recent_failures')['reason'] == f'unknown: controller summary unavailable or invalid ({message})'
+
+
+def test_cause_type_error_from_a_bad_summary_field():
+    # A summary field of a shape the reader cannot compare raises TypeError from
+    # the read; only the type name is named, never the message.
+    error = TypeError("'<' not supported between instances of 'dict' and 'int'")
+    value = run(SimpleNamespace(health=lambda: {'ok': True, 'runtime': {'workerHeartbeats': [
+        {'workerId': 'tts-worker', 'heartbeatFresh': True}]}}, health_summary=raising(error)))
+    assert summary_cause(error) == 'TypeError'
+    assert check(value, 'stuck_jobs')['reason'] == 'unknown: controller summary unavailable or invalid (TypeError)'
+    assert check(value, 'recent_failures')['reason'] == 'unknown: controller summary unavailable or invalid (TypeError)'
+    assert 'not supported between' not in json.dumps(value)
+
+
+def test_no_reason_ever_carries_a_bearer_token():
+    token = 'Bearer secret'
+    with_status = runtime_client_error(f'runtime rejected Authorization: {token}', status_code=500,
+                                       payload={'Authorization': token})
+    without_status = runtime_client_error(f'connection refused for Authorization: {token}')
+    values = [run(SimpleNamespace(health=lambda: {'ok': True, 'runtime': {'workerHeartbeats': [
+                  {'workerId': 'tts-worker', 'heartbeatFresh': True}]}}, health_summary=raising(e)))
+              for e in (with_status, without_status)]
+    assert check(values[0], 'stuck_jobs')['reason'].endswith('(http 500)')
+    assert check(values[1], 'stuck_jobs')['reason'].endswith('(unreachable)')
+    # A payload field still reaches the reader's own parser, whose ValueError text
+    # would quote it: the cause names the type and nothing else.
+    data = summary()
+    data['workloads'][0]['newestJobAt'] = token
+    value = run(client(data))
+    assert check(value, 'stuck_jobs')['reason'] == 'unknown: controller summary unavailable or invalid (ValueError)'
+    for payload in values + [value]:
+        assert token not in json.dumps(payload)
+        assert all('secret' not in c['reason'] for c in payload['checks'])

@@ -76,7 +76,9 @@ def test_absent_options_are_todays_audio_feed(settings, fake, tmp_path):
     source.write_bytes(b"audio")
     result = ingest_local_audio(settings, source, "Talk", work_dir=tmp_path / "w")
     payload = posted(fake)
-    assert payload["feed"] == "audio" and payload["title"] == "telegram | Talk"
+    assert payload["feed"] == "audio" and payload["title"] == "Talk"
+    # An uploaded file has no poster, so the feed drops its "telegram" channel and the title stands alone;
+    # the model that names it is stubbed to fail here, so the deterministic cleanup names it (the file name).
     assert payload["pub_date"].endswith("Z") and not payload["pub_date"].startswith("2026-11-03T12")
     assert payload["mp3_url"] == f"https://rss-feeds.stations.work/audio/episodes/{result.slug}.mp3"
     assert remotes(fake) == ["b2:example-audio/audio/episodes/"] + ["b2:example-audio/audio/episodes"] * 2

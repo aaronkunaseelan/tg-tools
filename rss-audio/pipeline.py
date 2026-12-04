@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib import error as urlerror
 from urllib import request as urlrequest
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from config import Settings
 from tg_tools_common.podcast_urls import display_url_from_env
@@ -26,6 +26,7 @@ from episode_enrichment import (EpisodeNames, EpisodeNamingMetadata,
                                 build_episode_names, names_from_prefix)
 from episode_enrichment.naming import document_version
 from episode_enrichment.speakers import person_name
+from pi_harness.titles import TITLE_PIPELINE, TITLE_ROLE, TITLE_TIMEOUT_S, TitleError, parse_title_reply
 from exit_rotation import ExitRotator
 from source_audio import (
     SourceAudioError,
@@ -333,6 +334,9 @@ class PublishResult:
     page_url: str | None = None
     # The notes job to submit (pipeline.notes_input) when the episode has a script and no notes yet.
     notes: dict | None = None
+    # Model steps that fell back, one line each (tts's `hangups`): e.g. "titleFallback: model_transient".
+    # A title never fails a publish, so this is how a weak source's fallback reaches the job result.
+    hangups: tuple[str, ...] = ()
 
 
 def _episode_names(metadata: EpisodeMetadata, identity: str,
@@ -495,7 +499,10 @@ def ingest_url_with_metadata(
         mp3_path = staging / names.audio_name
         if not mp3_path.exists() or mp3_path.stat().st_size == 0:
             _download_url_to_mp3(settings, url, mp3_path, route=route)
-        return _finalize_publish(settings, metadata, names, mp3_path, staging, options.enrichment_tier)
+        # An X post's title is the poster plus the post's opening: the model names that episode (a job
+        # title is whole and already names it, so a given one costs no call).
+        return _finalize_publish(settings, metadata, names, mp3_path, staging, options.enrichment_tier,
+                                 weak_title=not options.title and is_weak_source(metadata.source_url))
 
 
 def ingest_direct_audio_url(
@@ -557,7 +564,9 @@ def ingest_local_audio(
         mp3_path = staging / names.audio_name
         if not mp3_path.exists() or mp3_path.stat().st_size == 0:
             _convert_input_to_mp3(settings, str(source_path), mp3_path, stage="convert")
-        return _finalize_publish(settings, metadata, names, mp3_path, staging, options.enrichment_tier)
+        # An uploaded file carries only its name, and a job title is whole: without one the model names it.
+        return _finalize_publish(settings, metadata, names, mp3_path, staging, options.enrichment_tier,
+                                 weak_title=not options.title)
 
 
 def ingest_live_window(
@@ -618,6 +627,7 @@ class RuntimeExecutionResult:
     page_url: str | None = None
     notes: dict | None = None   # the notes job to submit (notes_input), when there is a script
     condensed: dict | None = None   # the condensed edition's job (surveillance_condensed.parent_job_input)
+    hangups: tuple[str, ...] = ()   # model steps that fell back (e.g. "titleFallback: model_transient")
 
 
 def execution_result(published, source_url: str | None, feed: str = "audio") -> RuntimeExecutionResult:
@@ -637,6 +647,7 @@ def execution_result(published, source_url: str | None, feed: str = "audio") -> 
         page_url=getattr(published, "page_url", None),
         notes=getattr(published, "notes", None),
         condensed=getattr(published, "condensed", None),
+        hangups=tuple(getattr(published, "hangups", ()) or ()),
     )
 
 
@@ -940,6 +951,172 @@ def _notes_for(metadata: EpisodeMetadata, slug: str, version: int, script_sha256
                        speaker=episode_speaker(metadata), source_description=metadata.description)
 
 
+# -- a weak source's episode title: one model call, a deterministic cleanup when it fails ------------------
+#
+# An X post's yt-dlp title is the poster's name and the truncated post, and an upload's is the file name:
+# neither names the episode. The feed publishes one title call for those sources (role ``episode_title`` on
+# the ``titles`` pipeline's tier, as tts does), and a deterministic cleanup when the call fails: a title is
+# never worth the episode.
+
+TITLE_INPUT_CHARS = 6000        # the post text or description, then as much of the transcript's opening
+TITLE_DESCRIPTION_CHARS = 3000  # a longer description leaves the transcript the rest of the budget
+FALLBACK_TITLE_CHARS = 80       # a cleanup's title is cut here, at the first sentence end or a word boundary
+# The hosts whose title is the poster's name and the post's own opening, never a name for the episode.
+# Every other source (a publisher, a show) already names its audio and is left alone.
+WEAK_TITLE_HOSTS = ("twitter.com", "x.com")
+# The channel an uploaded file is published under (ingest_local_audio): an upload has no poster, so the feed
+# drops it and the title stands alone.
+UPLOAD_CHANNEL = "telegram"
+_FILE_NAME_RE = re.compile(r"\.(mp3|mp4|m4a|m4b|wav|opus|aac|flac|ogg|oga|webm|mov|aiff?)$", re.IGNORECASE)
+_SENTENCE_END_RE = re.compile(r"[.!?\u3002\uff01\uff1f](?=\s|$)")
+_ELLIPSIS_END_RE = re.compile(r"(?:\s*(?:\.\.\.|\u2026))+$")
+_CHANNEL_SEPARATORS = (" - ", " \u2013 ", " \u2014 ", " | ", ": ")
+
+
+def is_weak_source(source_url: str | None) -> bool:
+    """Whether the source's own title is not a name for the episode, decided by its host, not its text.
+
+    An X/Twitter post is one: yt-dlp titles it with the poster's name and the post's opening. An uploaded
+    file is the other, and its caller says so (``ingest_local_audio``); a direct media URL, a publisher's
+    page and a live window are not.
+    """
+    host = (urlsplit(source_url or "").hostname or "").lower()
+    return any(host == weak or host.endswith("." + weak) for weak in WEAK_TITLE_HOSTS)
+
+
+def is_weak_title(title: str) -> bool:
+    """Whether a stored title is one no model wrote: ``X | X - <post...>`` (an X post whose title repeats the
+    poster), a bare file name (``... .mp3``), or ``telegram | <file name>`` (an upload).
+
+    ``retitle_episodes`` uses it to find the episodes published before the title step existed, from the
+    stored title alone, without refetching anything.
+    """
+    text = " ".join(str(title or "").split())
+    if not text:
+        return False
+    if _FILE_NAME_RE.search(text):
+        return True
+    channel, separator, rest = text.partition(" | ")
+    if not separator:
+        return False
+    if channel.casefold() == UPLOAD_CHANNEL:
+        return True
+    return rest.casefold().startswith(channel.casefold() + " - ")
+
+
+def split_weak_title(title: str) -> tuple[str, str]:
+    """A stored weak title as (channel, the title part the model never wrote): ``X | X - ...`` -> (X, X - ...)."""
+    text = " ".join(str(title or "").split())
+    channel, separator, rest = text.partition(" | ")
+    return (channel, rest) if separator and rest else ("", text)
+
+
+def fallback_title(title: str, channel: str = "") -> str:
+    """A weak source's title with no model: the repeated name and file extension out, the text cut to a title.
+
+    A leading ``Name - `` repeats the channel, so it goes; a file name's extension is not a title; the cut is
+    at the first sentence end or at ``FALLBACK_TITLE_CHARS`` on a word boundary, and never leaves a trailing
+    ``...``. It never raises and never returns an empty title: a title never fails a publish.
+    """
+    name = " ".join(str(channel or "").split())
+    text = re.sub(r"\s+", " ", str(title or "")).strip()
+    text = _FILE_NAME_RE.sub("", text)
+    if name:
+        for separator in _CHANNEL_SEPARATORS:
+            prefix = name + separator
+            if text.casefold().startswith(prefix.casefold()) and len(text) > len(prefix) + 2:
+                text = text[len(prefix):].strip()
+                break
+    text = _ELLIPSIS_END_RE.sub("", text)
+    end = _SENTENCE_END_RE.search(text)
+    if end and end.end() <= FALLBACK_TITLE_CHARS + 20:
+        text = text[:end.end()].strip()
+    elif len(text) > FALLBACK_TITLE_CHARS:
+        cut = text[:FALLBACK_TITLE_CHARS]
+        text = (cut[:cut.rindex(" ")] if " " in cut else cut).strip()
+    text = text.rstrip(" ,;:-\u2013\u2014").strip()   # a cut mid-phrase leaves a dangling comma or colon
+    if sum(1 for character in text if character.isalnum()) < 3:
+        text = name or "Episode"
+    return text
+
+
+def title_input(hint: str, description: str, transcript: str | None) -> str:
+    """What the title model reads: the weak title as a hint, the post text or description in full, then as
+    much of the transcript's opening as fits in ``TITLE_INPUT_CHARS``."""
+    parts = [f"TITLE HINT (may be junk): {hint}".strip()]
+    body = str(description or "").strip()[:TITLE_DESCRIPTION_CHARS]
+    if body:
+        parts.append("POST TEXT OR DESCRIPTION:\n" + body)
+    budget = TITLE_INPUT_CHARS - sum(len(part) + 2 for part in parts)
+    opening = str(transcript or "").strip()[:max(0, budget)]
+    if opening:
+        parts.append("TRANSCRIPT OPENING:\n" + opening)
+    return "\n\n".join(parts)
+
+
+def _titles_tier() -> str:
+    """The model tier of the ``titles`` pipeline, read from the enrichment tier file now (never cached)."""
+    from pi_harness import enrichment_tier
+
+    return enrichment_tier(TITLE_PIPELINE)
+
+
+def _title_runner(work_dir: Path | None, tier: str):
+    """The one contained title turn, on the same role and tier the tts reader names an episode with."""
+    from pi_harness import PiRunner
+
+    return PiRunner(TITLE_ROLE, cwd=str(work_dir or "."), tier=tier)
+
+
+def model_episode_title(hint: str, description: str, transcript: str | None, *,
+                        work_dir: Path | None, enabled: bool = True) -> tuple[str | None, str | None]:
+    """One title call for a weak source: ``(title, None)`` or ``(None, the fallback's error class)``.
+
+    It never raises: an unusable reply, a failed turn and a missing/unusable enrichment tier are all named
+    classes the caller records as ``titleFallback: <class>`` and covers with ``fallback_title``. ``enabled``
+    is the feed's enrichment switch: with enrichment off nothing is paid for, and the cleanup names the
+    episode.
+    """
+    if not enabled:
+        return None, None
+    prompt = title_input(hint, description, transcript)
+    try:
+        runner = _title_runner(work_dir, _titles_tier())
+    except Exception as exc:   # no tier for "titles", or a roles file the tier file refuses
+        logger.warning("no title model for a weak source (%s): %s", type(exc).__name__, exc)
+        return None, getattr(exc, "error_class", None) or "enrichment_config"
+    try:
+        result = runner.run(prompt, allow_tools=False, timeout_s=TITLE_TIMEOUT_S,
+                            session_name="episode-title")
+    except Exception as exc:   # the harness itself could not start
+        logger.warning("episode title call failed (%s): %s", type(exc).__name__, exc)
+        return None, "model_transient"
+    if not result.ok:
+        logger.warning("episode title call failed: %s", result.error)
+        return None, "model_transient"
+    try:
+        return parse_title_reply(result.text), None
+    except TitleError as exc:
+        logger.warning("episode title reply unusable (%s): %s", exc.error_class, exc)
+        return None, exc.error_class
+
+
+def _weak_title(metadata: EpisodeMetadata, transcript: str | None, *, work_dir: Path | None,
+                enabled: bool) -> tuple[EpisodeMetadata, str | None]:
+    """A weak source's episode name: the model's title, else the deterministic cleanup, and the channel rule.
+
+    An X post keeps its poster as the channel (``Sabrina Halper | <title>``); an upload has no poster, so
+    the channel is dropped and the title stands alone. The slug and file names were built from the source's
+    own title before this runs and are not touched.
+    """
+    title, error_class = model_episode_title(metadata.title, metadata.description, transcript,
+                                            work_dir=work_dir, enabled=enabled)
+    changes: dict = {"title": title or fallback_title(metadata.title, metadata.channel)}
+    if not metadata.source_url:   # an upload: no poster to name as the channel
+        changes["channel"] = ""
+    return replace(metadata, **changes), error_class
+
+
 def _finalize_publish(
     settings: Settings,
     metadata: EpisodeMetadata,
@@ -947,6 +1124,8 @@ def _finalize_publish(
     mp3_path: Path,
     work_dir: Path | None = None,
     tier: str | None = None,
+    *,
+    weak_title: bool = False,
 ) -> PublishResult:
     _validate_mp3_artifact(settings, mp3_path)
     if isinstance(names, str):
@@ -955,6 +1134,13 @@ def _finalize_publish(
     # The script and its timed transcript are complete before the first upload; notes follow in
     # their own job, so the episode goes live as soon as speech-to-text is done.
     script = _transcribe(settings, mp3_path, work_dir, tier)
+    hangups: tuple[str, ...] = ()
+    if weak_title:
+        metadata, title_fallback = _weak_title(
+            metadata, script.text if script is not None else None,
+            work_dir=work_dir, enabled=settings.enrichment_enabled)
+        if title_fallback:
+            hangups = (f"titleFallback: {title_fallback}",)
     artifact_dir = Path(work_dir) if work_dir else mp3_path.parent
     documents: list[tuple[Path, str]] = []   # (local path, file name), uploaded in this order
     if script is not None:
@@ -1014,6 +1200,7 @@ def _finalize_publish(
         script_url=script_url,
         segments_url=segments_url,
         notes=_notes_for(metadata, names.prefix, 1, script.sha256, script.stt_engine) if script_url else None,
+        hangups=hangups,
     )
 
 

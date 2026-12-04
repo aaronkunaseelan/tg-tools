@@ -283,8 +283,9 @@ def start_stack(*, meeting_schema: bool = False, controller: bool = True) -> Sta
 FAKE_MODEL = r'''#!/usr/bin/env python3
 """Stand-in for the `claude` and `pi` CLIs: answers the prompt shapes the lanes
 send (reader write/review/revise, enrichment topics/mentions, the meeting summary,
-the episode title, the Surveillance structure pass and its section notes) through
-the same argv/stdin/stdout contract, and logs every call."""
+the episode title — a faithful read's from its source, an rss-audio weak source's
+from its post or file name — the Surveillance structure pass and its section notes)
+through the same argv/stdin/stdout contract, and logs every call."""
 import json, os, re, sys
 argv = sys.argv[1:]
 if argv[:2] == ["auth", "status"]:
@@ -345,6 +346,11 @@ elif "Summarize this meeting transcript chunk" in prompt:
     step, text = "meeting_chunk", json.dumps(MEETING_CHUNK)
 elif "Produce one final meeting summary" in prompt:
     step, text = "meeting_final", json.dumps(MEETING_FINAL)
+elif "TITLE HINT" in prompt and "SOURCE TEXT:" not in prompt:
+    # rss-audio's weak source (an X post, an uploaded file): the post's text and the transcript's opening.
+    # It answers with the file name or the poster it was given, so one chain keeps a speaker's name as a title.
+    hint = re.search(r"^TITLE HINT \(may be junk\): (.*)$", prompt, re.M)
+    step, text = "rss_title", json.dumps({"title": hint.group(1) if hint else "An episode"})
 elif "TITLE HINT" in prompt:
     step, text = "episode_title", json.dumps({"title": EPISODE_TITLE})
 elif '"mentions"' in prompt:
