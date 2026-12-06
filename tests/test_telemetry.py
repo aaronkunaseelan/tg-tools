@@ -9,6 +9,9 @@ import pytest
 from urllib.error import URLError
 
 ROOT = Path(__file__).resolve().parents[1]
+# The published contract this producer answers to, vendored so the suite runs where mech-d is not installed.
+CONTRACT = Path(__file__).resolve().parent / 'fixtures' / 'telemetry-1.json'
+MECH_D_CONTRACT = Path.home() / 'tools' / 'mech-d' / 'contracts' / 'telemetry-1.json'
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'shared'))
 from tg_tools_cli.telemetry import collect, write_atomic, configuration, summary_cause, SUMMARY_CONTRACT
@@ -47,7 +50,7 @@ def check(value, name):
 
 def test_real_output_contract_and_semantic_limits():
     value = run()
-    schema = json.loads(Path('/home/ubuntu/tools/mech-d/contracts/telemetry-1.json').read_text())
+    schema = json.loads(CONTRACT.read_text())
     assert problems(schema, value) == []
     assert value['state'] == 'green'
     assert value['state'] == ('red' if any(not c['ok'] for c in value['checks']) else 'green')
@@ -57,6 +60,12 @@ def test_real_output_contract_and_semantic_limits():
         assert re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}', c['name'])
         assert len(c['reason']) <= 160
     assert {m['name'] for m in value['metrics']} == {'jobs', 'newest_job_age', 'newest_handoff_age'}
+
+
+def test_vendored_contract_is_the_published_one():
+    if not MECH_D_CONTRACT.exists():  # mech-d is installed on the hosts that publish, not everywhere
+        pytest.skip('mech-d contract not installed')
+    assert CONTRACT.read_bytes() == MECH_D_CONTRACT.read_bytes(), 'refresh tests/fixtures/telemetry-1.json'
 
 
 def test_green_checks_carry_reasons():
@@ -126,7 +135,8 @@ def test_superseded_deliveries_are_non_failures_from_producer():
 
 
 def test_controller_superseded_delivery_to_telemetry_real_path():
-    from chain_harness import start_stack
+    from chain_harness import skip_without_controller, start_stack
+    skip_without_controller()
     sys.path.insert(0, str(ROOT / 'tg-gateway'))
     from tg_gateway.runtime_client import RuntimeClient
     stack = start_stack()
@@ -212,9 +222,9 @@ def test_atomic_replacement(tmp_path):
 def test_effective_config_uses_actual_worker_ids_and_pid_defaults():
     # Product config loaders are the authority, not duplicated telemetry defaults.
     tts = {'TTS_AZURE_TTS_BASE_URL': 'https://example.com', 'TTS_AZURE_TTS_KEY_CMD': 'false',
-           'TTS_B2_BUCKET': 'test', 'TTS_FEED_URL': 'https://example.com', 'TTS_FEED_TITLE': 'test',
+           'TTS_B2_BUCKET': 'test', 'TTS_RCLONE_REMOTE': 'test', 'TTS_FEED_URL': 'https://example.com', 'TTS_FEED_TITLE': 'test',
            'TTS_WORKER_ID': 'custom-tts', 'TTS_WORKER_LEASE_SECONDS': '8000'}
-    rss = {'RSS_AUDIO_BASE_URL': 'https://example.com', 'RSS_AUDIO_B2_BUCKET': 'test'}
+    rss = {'RSS_AUDIO_BASE_URL': 'https://example.com', 'RSS_AUDIO_B2_BUCKET': 'test', 'RSS_AUDIO_B2_REMOTE': 'test'}
     def env(unit):
         return (tts if unit == 'tts-worker' else rss if unit.startswith('rss-') else {}, 123)
     workers, bounds, workloads, owners = configuration(env)

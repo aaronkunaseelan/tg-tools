@@ -2,8 +2,8 @@
 Description=TTS worker (tts, x-tts)
 After=network-online.target runtime-controller-api.service
 Wants=network-online.target
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# No start limit: a startup preflight that fails while Claude auth is lapsed retries every 60 s until it returns (F-191).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -18,7 +18,7 @@ EnvironmentFile=-%h/.config/agent-secrets/self-hosted-speech.env
 EnvironmentFile=%h/.config/tg-tools/tts.env
 ExecStart=%h/.local/lib/tg-tools/runtime/bin/python -m tts_worker
 Restart=on-failure
-RestartSec=10
+RestartSec=60
 
 [Install]
 WantedBy=default.target

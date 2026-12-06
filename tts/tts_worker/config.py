@@ -93,7 +93,8 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         ffmpeg_bin=e.get("TTS_FFMPEG_BIN", "ffmpeg"),
         ffprobe_bin=e.get("TTS_FFPROBE_BIN", "ffprobe"),
         rclone_bin=e.get("TTS_RCLONE_BIN", "rclone"),
-        rclone_remote=e.get("TTS_RCLONE_REMOTE", "ak_b2"),
+        # No default (F-136): a lost env line must not reach for a broader key; the scoped remote is deployment config.
+        rclone_remote=required_env("TTS_RCLONE_REMOTE", e),
         b2_bucket=required_env("TTS_B2_BUCKET", e),
         public_base_url=e.get("TTS_PUBLIC_BASE_URL", "").rstrip("/"),
         api_base_url=e.get("TTS_API_BASE_URL", "").rstrip("/"),

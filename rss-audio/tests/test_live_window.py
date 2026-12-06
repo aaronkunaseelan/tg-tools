@@ -250,7 +250,7 @@ def test_live_window_is_oci_mullvad_only_and_exclusive(tmp_path, monkeypatch):
     import os
     from unittest import mock
     from config import load_settings
-    with mock.patch.dict(os.environ, {"RSS_AUDIO_BASE_URL": "https://rss.example.test", "RSS_AUDIO_B2_BUCKET": "b",
+    with mock.patch.dict(os.environ, {"RSS_AUDIO_BASE_URL": "https://rss.example.test", "RSS_AUDIO_B2_BUCKET": "b", "RSS_AUDIO_B2_REMOTE": "r",
                                       "HOME": os.environ.get("HOME", "/tmp")}, clear=True):
         settings = load_settings()
     with pytest.raises(PipelineError) as err:

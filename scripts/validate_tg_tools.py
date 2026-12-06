@@ -13,8 +13,9 @@ from typing import Sequence
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+CHECKOUT_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
 VENV_PYTHON = os.environ.get(
-    "TG_TOOLS_PYTHON", sys.executable)
+    "TG_TOOLS_PYTHON", str(CHECKOUT_PYTHON) if CHECKOUT_PYTHON.exists() else sys.executable)
 
 
 @dataclass(frozen=True)

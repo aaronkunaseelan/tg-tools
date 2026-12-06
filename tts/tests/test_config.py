@@ -7,6 +7,7 @@ from tts_worker.result_projector import render_notification
 
 ACCOUNT_ENV = {
     "TTS_B2_BUCKET": "example-audio",
+    "TTS_RCLONE_REMOTE": "example-scoped-remote",
     "TTS_FEED_URL": "https://rss.example.test/tts.xml",
     "TTS_FEED_TITLE": "Example TTS",
     "TTS_AZURE_TTS_BASE_URL": "https://speech.example.test/",

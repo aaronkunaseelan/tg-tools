@@ -96,7 +96,8 @@ def load_settings(environ=None, *, pid=None) -> Settings:
         rclone_bin=env("RSS_AUDIO_RCLONE_BIN", "rclone"),
         mullvad_proxy=env("RSS_AUDIO_MULLVAD_PROXY", ""),
         yt_dlp_remote_components=env("RSS_AUDIO_YTDLP_REMOTE_COMPONENTS", ""),
-        b2_remote=env("RSS_AUDIO_B2_REMOTE", "ak_b2"),
+        # No default (F-136): a lost env line must not reach for a broader key; the scoped remote is deployment config.
+        b2_remote=required_env("RSS_AUDIO_B2_REMOTE", source),
         b2_bucket=required_env("RSS_AUDIO_B2_BUCKET", source),
         api_base_url=env("RSS_AUDIO_API_BASE_URL", base_url).rstrip("/"),
         api_token=env("RSS_AUDIO_API_TOKEN", ""),

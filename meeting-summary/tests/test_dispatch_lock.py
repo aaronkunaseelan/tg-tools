@@ -12,12 +12,13 @@ from uuid import uuid4
 import psycopg
 
 import store
-from chain_harness import start_stack
+from chain_harness import skip_without_controller, start_stack
 from meeting_gateway_adapter import GatewayAdapter
 from tg_gateway.delivery import DeliveryDrain, DeliveryRow, MemoryGatewayState
 
 
 def test_provider_call_holds_product_mutation_lock():
+    skip_without_controller()
     stack = start_stack(meeting_schema=True, controller=False)
     try:
         dsn = stack.dsn("meeting")

@@ -45,11 +45,9 @@ def test_unknown_prefix_is_unchanged():
 def test_mapping_matches_the_rss_feeds_worker():
     """The Worker's half is rss-feeds src/podcasts.js. A host or podcast changed on one side only would give
     Telegram links that 404; this fails instead. Skipped where no rss-feeds checkout exists (public CI)."""
-    # On OCI this checkout is ~/tools/tg-tools and rss-feeds ~/workbench/project-folder/rss-edge; the public mirror
-    # carries it as rss-edge/ inside this repo.
-    here = Path(__file__).resolve()
+    # On OCI rss-feeds is ~/workbench/project-folder/rss-edge; the public mirror carries it as rss-edge/ inside this repo.
     candidates = [Path(p) for p in [os.environ.get("RSS_FEEDS_REPO")] if p] + [
-        here.parents[4] / "workbench" / "project-folder" / "rss-edge", here.parents[2] / "rss-edge"]
+        Path.home() / "workbench" / "project-folder" / "rss-edge", Path(__file__).resolve().parents[2] / "rss-edge"]
     module = next((c / "src" / "podcasts.js" for c in candidates if (c / "src" / "podcasts.js").exists()), None)
     if module is None or not shutil.which("node"):
         pytest.skip(f"no rss-feeds checkout (tried {', '.join(map(str, candidates))}; set RSS_FEEDS_REPO)")

@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import pytest
 
-from chain_harness import start_stack
+from chain_harness import skip_without_controller, start_stack
 from tg_gateway.bot_api import BotApiClient
 from tg_gateway.daemon import BotApiSender
 from tg_gateway.delivery import DeliveryDrain, DeliveryRow
@@ -25,6 +25,7 @@ from tg_gateway.pg_state import PostgresGatewayState, PostgresHandledUpdateStore
 
 @pytest.fixture(scope="module")
 def stack():
+    skip_without_controller()
     stack = start_stack(controller=False)
     yield stack
     stack.stop()

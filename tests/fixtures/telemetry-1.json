@@ -1,0 +1,101 @@
+{
+  "x-stale-after-s": 2700,
+  "x-max-stale-after-s": 172800,
+  "type": "object",
+  "required": [
+    "schema",
+    "system",
+    "at",
+    "state",
+    "checks",
+    "metrics"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "telemetry/1"
+    },
+    "system": {
+      "type": "string",
+      "description": "Code enforces ASCII [A-Za-z0-9_.:-]{1,80}."
+    },
+    "at": {
+      "type": "number",
+      "minimum": 0
+    },
+    "stale_after_s": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Optional. A document may declare its own freshness in seconds; readers use min(stale_after_s, x-max-stale-after-s) and fall back to x-stale-after-s when it is absent."
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "green",
+        "red"
+      ]
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "ok",
+          "reason"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Code enforces ASCII [A-Za-z0-9_.:-]{1,80}."
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "description": "At most 160 code points (code-enforced)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "labels",
+          "value",
+          "unit"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Code enforces ASCII [A-Za-z0-9_.:-]{1,80}."
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "description": "Code enforces ASCII [A-Za-z0-9_.:-]{1,80}."
+            },
+            "description": "Code enforces at most 8 labels, with word-pattern keys."
+          },
+          "value": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string",
+            "description": "Code enforces ASCII [A-Za-z0-9_.:-]{1,80}."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Structural telemetry/1 contract. A document is stale when its age exceeds x-stale-after-s, unless it declares its own stale_after_s, which is honoured up to x-max-stale-after-s. Beyond this subset, mech-d code enforces finite numbers, at > 0 and at <= now+300 seconds; unique check names; state red iff any check is not ok; word patterns; <=256 checks, <=1024 metrics, <=8 labels, reason <=160 code points. The transport caps each document at 100000 bytes."
+}

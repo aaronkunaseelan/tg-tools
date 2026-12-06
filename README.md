@@ -149,8 +149,8 @@ python3 scripts/validate_tg_tools.py --full
 ```
 
 The validator runs each component in a separate process. `TG_TOOLS_PYTHON` selects
-the test interpreter; otherwise it uses the invoking interpreter. Quick excludes
-chain tests. Full additionally exercises native chains and the shared-package
+the test interpreter; otherwise it uses the checkout's `.venv` when present, else the
+invoking interpreter. Quick excludes chain tests. Full additionally exercises native chains and the shared-package
 installer boundary; it needs the private test-stack prerequisites, a promoted
 runtime-controller release, disposable Postgres and `pdftotext`. Local tests do
 not establish provider behavior or live delivery safety.

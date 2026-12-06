@@ -22,6 +22,7 @@ from pipeline import EpisodeMetadata, _episode_names
 from source_audio import classify_text, stable_url_for_display
 
 ENV = {"RSS_AUDIO_BASE_URL": "https://rss.example.test", "RSS_AUDIO_B2_BUCKET": "example-audio",
+       "RSS_AUDIO_B2_REMOTE": "example-scoped-remote",
        "HOME": os.environ.get("HOME", "/tmp"), "RSS_AUDIO_MULLVAD_PROXY": "http://127.0.0.1:8888",
        "RSS_AUDIO_MAC_SSH": "user@example.invalid", "RSS_AUDIO_MAC_YTDLP_PATH": "/opt/homebrew/bin/yt-dlp"}
 TOOLS = source_audio.SourceToolSettings(mac_ssh_target="mac", mac_ytdlp_path="/opt/homebrew/bin/yt-dlp",
@@ -69,7 +70,7 @@ def test_mac_cookies():
     assert settings().mac_cookies_from_browser == "safari"
 
 
-@pytest.mark.parametrize("key", ["RSS_AUDIO_BASE_URL", "RSS_AUDIO_B2_BUCKET"])
+@pytest.mark.parametrize("key", ["RSS_AUDIO_BASE_URL", "RSS_AUDIO_B2_BUCKET", "RSS_AUDIO_B2_REMOTE"])
 @pytest.mark.parametrize("missing", [None, "", "   "])
 def test_publication_requires_config(key, missing):
     with pytest.raises(ValueError, match=key):

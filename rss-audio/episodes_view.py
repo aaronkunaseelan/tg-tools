@@ -7,7 +7,8 @@ the map cannot name under `other`. `--json` prints the same data as one object (
 `rss-audio.episodes/1`).
 
 The source is the object listing of ``<feed>/episodes/`` in the bucket the rss-audio paths upload to, read
-with ``b2 ls``: names and nothing else, no download, no API key of the feed service, no write. A prefix
+with ``rclone lsf`` through the scoped remote they upload with: names and nothing else, no download, no API key
+of the feed service, no write. A prefix
 that holds nothing and a feed name that is not a prefix both print one line and exit 2; a listing that
 fails prints ``unknown: <reason>`` and exits 1, never an empty table.
 
@@ -30,7 +31,10 @@ SCHEMA = "rss-audio.episodes/1"
 # The bucket is deployment config, not code: RSS_AUDIO_EPISODES_BUCKET, else the RSS_AUDIO_B2_BUCKET the
 # rss-audio units upload to (bin/rss-audio-episodes reads it from ~/.config/tg-tools/rss-audio.env).
 BUCKET = os.environ.get("RSS_AUDIO_EPISODES_BUCKET") or os.environ.get("RSS_AUDIO_B2_BUCKET") or ""
-B2_BIN = os.environ.get("RSS_AUDIO_B2_BIN") or "b2"
+# The remote likewise (F-136: no default, so no listing reaches for a broader key): RSS_AUDIO_EPISODES_REMOTE, else
+# the RSS_AUDIO_B2_REMOTE the units upload with. The rclone binary is the one the units run.
+REMOTE = os.environ.get("RSS_AUDIO_EPISODES_REMOTE") or os.environ.get("RSS_AUDIO_B2_REMOTE") or ""
+RCLONE_BIN = os.environ.get("RSS_AUDIO_RCLONE_BIN") or "rclone"
 DEFAULT_LIMIT = 20
 TIMEOUT = 120
 
@@ -141,26 +145,28 @@ def group(names: Iterable[str]) -> list[dict[str, Any]]:
 
 
 def bare(name: str, feed: str) -> str:
-    """``b2 ls`` prints keys from the bucket root; the episode name is what follows the prefix."""
+    """A listing may print keys from the bucket root or from the prefix; the episode name is what follows it."""
     head = f"{feed}/episodes/"
     return name[len(head):] if name.startswith(head) else name.rsplit("/", 1)[-1]
 
 
 def list_objects(feed: str) -> list[str]:
-    """The names under ``<feed>/episodes/``. ``b2 ls`` needs no feed key and reads nothing else."""
+    """The names under ``<feed>/episodes/``. ``rclone lsf`` needs no feed key and reads nothing else."""
     if not BUCKET:
         raise Listing("no bucket: set RSS_AUDIO_EPISODES_BUCKET or RSS_AUDIO_B2_BUCKET")
-    prefix = f"b2://{BUCKET}/{feed}/episodes/"
+    if not REMOTE:
+        raise Listing("no remote: set RSS_AUDIO_EPISODES_REMOTE or RSS_AUDIO_B2_REMOTE")
+    prefix = f"{REMOTE}:{BUCKET}/{feed}/episodes/"
     try:
-        result = subprocess.run([B2_BIN, "ls", prefix], stdin=subprocess.DEVNULL, capture_output=True,
+        result = subprocess.run([RCLONE_BIN, "lsf", prefix], stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, check=False, timeout=TIMEOUT)
     except FileNotFoundError:
-        raise Listing(f"{B2_BIN} is not installed") from None
+        raise Listing(f"{RCLONE_BIN} is not installed") from None
     except subprocess.TimeoutExpired:
         raise Listing(f"the listing did not answer in {TIMEOUT}s") from None
     if result.returncode:
         reason = oneline(result.stderr or result.stdout, 160)
-        raise Listing(reason or f"b2 ls exited {result.returncode}")
+        raise Listing(reason or f"rclone lsf exited {result.returncode}")
     return result.stdout.splitlines()
 
 

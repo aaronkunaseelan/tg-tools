@@ -30,12 +30,22 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 REPO = Path(__file__).resolve().parents[1]
-PG_BIN = Path("/usr/lib/postgresql/16/bin")
+# PostgreSQL 16 lives on PATH in the Linux suites (m3) and under the distro dir on OCI.
+INITDB = shutil.which("initdb")
+PG_BIN = Path(INITDB).parent if INITDB else Path("/usr/lib/postgresql/16/bin")
 CONTROLLER = Path(os.environ.get("TG_CHAIN_CONTROLLER", Path.home() / ".local/lib/runtime-controller/current"))
 POLICY = Path(os.environ.get("TG_CHAIN_POLICY", Path.home() / ".config/runtime-controller/runtime-policy.yaml"))
 TOKEN = "chain-token"
 CHAT_ID = -1000000000001
 OWNER_ID = 12025550101
+
+
+def skip_without_controller() -> None:
+    """A quick (non-chain) test that needs the controller skips where no release is promoted: the README asks it
+    of the full validation only. Chains never skip; start_stack fails instead."""
+    if not CONTROLLER.exists():
+        import pytest
+        pytest.skip(f"no runtime-controller release at {CONTROLLER}")
 
 
 def free_port() -> int:
@@ -485,6 +495,7 @@ def gateway_env(stack: Stack, *, identity: str, bindings: dict[str, int],
         # The rss identity adapter loads rss-audio settings, whose account values are required config.
         "RSS_AUDIO_BASE_URL": stack.edge.url,
         "RSS_AUDIO_B2_BUCKET": "chain-bucket",
+        "RSS_AUDIO_B2_REMOTE": "chainfs",
         **(extra or {}),
     }
 

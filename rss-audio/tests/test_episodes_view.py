@@ -15,7 +15,7 @@ a condensed pair, an episode whose documents were rebuilt at v2, and an ordinary
 | date            | `--date` keeps one day; a day with nothing is one line and exit 2                       |
 | unknown         | a feed name that is not a prefix, or an empty prefix: one line, exit 2                  |
 | listing failure | an unreadable listing is `unknown: <reason>`, exit 1, never an empty table               |
-| read only       | one `b2 ls` on `<feed>/episodes/`, nothing else                                        |
+| read only       | one `rclone lsf` on `<feed>/episodes/`, nothing else                                  |
 | redaction       | no URL and no 28+ character token is printed, in the table or in `--json`               |
 """
 import io
@@ -33,6 +33,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "listing" / "b2-ls-episodes.txt"
 def bucket(monkeypatch):
     """The bucket comes from the environment in production; tests name an example one."""
     monkeypatch.setattr(ev, "BUCKET", "example-bucket")
+    monkeypatch.setattr(ev, "REMOTE", "example-remote")
 TV = "2026-11-09-bloomberg-surveillance-tv-4b8b8be4b7ba"
 RADIO = "2026-10-28-bloomberg-surveillance-radio-fbb058df0716"
 AUDIO = "2026-10-22-mts-flapping-airplanes-1b-series-36e4838063f4"
@@ -192,7 +193,7 @@ def test_list_objects_runs_one_read_only_listing(monkeypatch):
         return done
     monkeypatch.setattr(ev.subprocess, "run", fake_run)
     assert ev.list_objects("surveillance") == [f"{TV}.mp3", f"{TV}.script.md"]
-    assert seen == [(["b2", "ls", "b2://example-bucket/surveillance/episodes/"],
+    assert seen == [(["rclone", "lsf", "example-remote:example-bucket/surveillance/episodes/"],
                      {"stdin": subprocess.DEVNULL, "capture_output": True, "text": True, "check": False,
                       "timeout": ev.TIMEOUT})]
 
@@ -222,4 +223,12 @@ def test_nothing_printed_holds_a_url_or_a_long_token():
 def test_no_bucket_is_an_unknown_not_a_default(monkeypatch):
     monkeypatch.setattr(ev, "BUCKET", "")
     with pytest.raises(ev.Listing, match="no bucket"):
+        ev.list_objects("surveillance")
+
+
+def test_no_remote_is_a_named_failure_and_no_listing(monkeypatch):
+    """F-136: without a scoped remote nothing is listed (no default remote, no b2 CLI login)."""
+    monkeypatch.setattr(ev, "REMOTE", "")
+    monkeypatch.setattr(ev.subprocess, "run", lambda *a, **kw: pytest.fail("listed"))
+    with pytest.raises(ev.Listing, match="no remote"):
         ev.list_objects("surveillance")
