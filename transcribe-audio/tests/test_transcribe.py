@@ -90,7 +90,7 @@ def test_self_hosted(monkeypatch, tmp_path):
         assert (text, label, timings["words"], len(timings["segments"])) == (
             "Hello there.", "parakeet-ultra@fluidaudio-0.18.0", WORDS, 1)
         assert b'name="response_format"\r\n\r\nverbose_json\r\n' in SelfHosted.seen["body"]
-        assert b'name="vocab"' not in SelfHosted.seen["body"]      # the CLI and meeting-summary keep the default
+        assert b'name="vocab"' not in SelfHosted.seen["body"]      # the CLI keeps the default
         transcribe.transcribe_self_hosted(config, str(audio), vocab="none")
         assert b'name="vocab"\r\n\r\nnone\r\n' in SelfHosted.seen["body"]
         assert (SelfHosted.seen["path"], SelfHosted.seen["auth"]) == ("/v1/audio/transcriptions", "Bearer tok")

@@ -108,7 +108,10 @@ def main(argv: list[str] | None = None, *, settings: Settings | None = None,
          out=None, err=None) -> int:
     parser = argparse.ArgumentParser(prog="retitle_episodes.py", description=USAGE)
     parser.add_argument("--feed", default="audio", help="the feed whose weak episodes are retitled (default audio)")
-    parser.add_argument("--dry-run", action="store_true", help="print old -> new and change nothing")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="print old -> new and change nothing")
+    mode.add_argument("--apply", action="store_true", help="write the new titles (the default; named so the "
+                      "rss-audio-retitle@ unit's instance is the flag: --%%i)")
     try:
         args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     except SystemExit as exc:   # argparse has already said what was wrong

@@ -6,6 +6,7 @@
 | a publisher's title                       | never touched, not even listed                                 |
 | the model fails / has no tier             | the deterministic cleanup, with its class in the line          |
 | `--dry-run`                               | the same old -> new lines, and not one PUT                     |
+| `--apply` (the unit's `--%i`)             | the same as no flag; with `--dry-run`, or another flag: exit 2 |
 
 The title is built the way the publish path builds it (`pipeline.model_episode_title` over the row's
 description and the opening of its stored script, `pipeline.fallback_title` when that fails), and the only
@@ -151,3 +152,11 @@ def test_a_bad_feed_is_a_named_failure(store):
     out, err = io.StringIO(), io.StringIO()
     code = retitle_episodes.main(["--feed", "nope"], settings=store.settings, out=out, err=err)
     assert code == 1 and "nope" in err.getvalue() and store.puts() == []
+
+
+def test_the_unit_instance_is_the_flag_apply_writes_and_both_or_another_is_refused(store):
+    """rss-audio-retitle@ runs `--%i`: @apply writes like no flag, @dry-run puts nothing, anything else exits 2."""
+    code, out, _ = run(store, "--apply")
+    assert code == 0 and len(store.puts()) == 3 and "written" in out
+    assert run(store, "--dry-run", "--apply")[0] == 2 and run(store, "--now")[0] == 2
+    assert len(store.puts()) == 3

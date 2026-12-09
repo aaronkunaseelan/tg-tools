@@ -11,6 +11,8 @@ from types import ModuleType
 from config import Settings
 
 TRANSCRIBE_PROVIDER = "azure"
+# m3-asr applies its dictation list to any request without vocab; each pipeline names its own, off here (X-76, O-371).
+MEETING_VOCAB = "none"
 TRANSCRIBE_AUDIO_PATH = Path(__file__).resolve().parents[1] / "transcribe-audio" / "transcribe.py"
 
 
@@ -107,7 +109,7 @@ def _transcribe_self_hosted(module: ModuleType, chunk_paths: tuple[Path, ...]) -
     label = config.model
     for index, chunk_path in enumerate(chunk_paths):
         started = time.monotonic()
-        result = module.transcribe_self_hosted(config, str(chunk_path))
+        result = module.transcribe_self_hosted(config, str(chunk_path), vocab=MEETING_VOCAB)
         text = str(module.format_transcript(result[0]) or "").strip() if result else ""
         if not text:
             return None
